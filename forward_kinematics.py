@@ -1,7 +1,7 @@
 import numpy as np
 from scipy.linalg import expm
 
-np.set_printoptions(precision=4, suppress=True)
+np.set_printoptions(precision = 4, suppress = True)
 
 
 JOINT_NAMES = [
@@ -17,6 +17,7 @@ JOINT_NAMES = [
 #S values from the calculations
 S1 = np.array([0, 0, -1, 0, 0,0])
 S2 = np.array([0, 1, 0, -0.062, 0, 0.033])
+
 S3 = np.array([0, 1, 0, -0.178, 0, 0.033])
 S4 = np.array([0, 1, 0, -0.178, 0, 0.166])
 S5 = np.array([-1, 0, 0, 0, -0.178, 0])
@@ -38,6 +39,7 @@ def screw_matrix(S):
 
 
 #uses the values from the measurements
+
 M = np.array([
     [1, 0, 0, 0.336],
     [0, 1, 0, 0],
@@ -61,7 +63,7 @@ def forward_kinematics(q):
         End-effector homogeneous transformation matrix.
     """
 
-    q = np.asarray(q, dtype=float)
+    q = np.asarray(q, dtype = float)
 
     if q.shape != (5,):
         raise ValueError("Expected five joint angles")
