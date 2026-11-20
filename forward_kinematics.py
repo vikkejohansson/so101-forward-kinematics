@@ -1,10 +1,8 @@
-import mujoco
 import numpy as np
 from scipy.linalg import expm
 
 np.set_printoptions(precision=4, suppress=True)
 
-MODEL_PATH = r"C:\Koulu\Lerobot setti\model_files\scene.xml"
 
 JOINT_NAMES = [
     "shoulder_pan",
@@ -15,11 +13,6 @@ JOINT_NAMES = [
 ]
 
 
-model = mujoco.MjModel.from_xml_path(MODEL_PATH)
-data = mujoco.MjData(model)
-
-data.qpos[:] = 0
-mujoco.mj_forward(model, data)
 
 #S values from the calculations
 S1 = np.array([0, 0, -1, 0, 0,0])

@@ -1,80 +1,96 @@
-import numpy as np
+import argparse
+from pathlib import Path
 import xml.etree.ElementTree as ET
-from forward_kinematics import forward_kinematics
-from inverse_kinematics import inverse_kinematics
+import numpy as np
 
+from forward_kinematics import JOINT_NAMES, forward_kinematics
+from inverse_kinematics import inverse_kinematics, pose_error
 
-JOINT_NAMES = ["shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll"]
+POSITION_TOLERANCE = 1e-4  # metres
+ORIENTATION_TOLERANCE = 1e-3  # radians
+
 
 def load_joint_limits(model_path):
+    """Read explicit radian ranges from the calibrated robot XML."""
     root = ET.parse(model_path).getroot()
-    if root.find("compiler").get("angle") != "radian":
-        raise ValueError("Expected joint limits in radians")
-    lower_limits = []
-    upper_limits = []
-    for joint_name in JOINT_NAMES:
-        joint = root.find(f".//worldbody//joint[@name='{joint_name}']")
+    compiler = root.find("compiler")
+    if compiler is None or compiler.get("angle") != "radian":
+        raise ValueError("Expected explicit compiler angle='radian'")
+    limits = []
+    for name in JOINT_NAMES:
+        joint = root.find(f".//worldbody//joint[@name='{name}']")
         if joint is None:
-            raise ValueError(f"Joint not found: {joint_name}")
-        limits = np.fromstring(joint.attrib["range"], sep=" ")
-        if limits.shape != (2,) or not np.isfinite(limits).all() or limits[0] >= limits[1]:
-            raise ValueError(f"Invalid joint limits: {joint_name}")
-        lower_limits.append(limits[0])
-        upper_limits.append(limits[1])
-    return np.array(lower_limits), np.array(upper_limits)
+            raise ValueError(f"Joint not found: {name}")
+        pair = np.fromstring(joint.attrib["range"], sep=" ")
+        if pair.shape != (2,) or not np.isfinite(pair).all() or pair[0] >= pair[1]:
+            raise ValueError(f"Invalid joint limits: {name}")
+        limits.append(pair)
+    limits = np.array(limits)
+    return limits[:, 0], limits[:, 1]
 
-model_path = r"C:\Users\Vikke\Koulu\Lerobot setti\model_files\so101_new_calib.xml"
-q_min, q_max = load_joint_limits(model_path)
 
-tolerance = 1e-4
-q_start = (q_min + q_max) / 2
+def make_test_cases(q_min, q_max):
+    cases = []
+    for i, fraction in enumerate([0.2, 0.35, 0.5, 0.65, 0.8], start=1):
+        q_known = q_min + fraction * (q_max - q_min)
+        cases.append((f"reachable {i}", forward_kinematics(q_known), True))
+    unreachable = np.eye(4)
+    unreachable[:3, 3] = [10., 10., 10.]
+    cases.append(("unreachable", unreachable, False))
+    return cases
 
-fractions = [0.2, 0.35, 0.5, 0.65, 0.8]
 
-reachable_targets = [forward_kinematics(q_min + f * (q_max - q_min))[:3, 3] for f in fractions]
-
-test_cases = [(f"reachable {i}", target, True) for i, target in enumerate(reachable_targets, start=1)]
-
-test_cases.append(("unreachable", np.array([10.0, 10.0, 10.0]), False))
-
-rng = np.random.default_rng(101)
-starting_guesses = [q_start]
-for _ in range(20):
-    starting_guesses.append(rng.uniform(q_min, q_max))
-
-all_passed = True
-for name, p_target, expected_success in test_cases:
-    for guess in starting_guesses:
-        q_result, success = inverse_kinematics(p_target = p_target, 
-                                               q_start = guess, 
-                                               q_min = q_min, 
-                                               q_max = q_max, 
-                                               tolerance = tolerance, 
-                                               max_iterations = 200, 
-                                               damping = 0.01, 
-                                               alpha = 0.2)
+def solve_with_restarts(T_target, q_min, q_max):
+    rng = np.random.default_rng(101)
+    guesses = [(q_min + q_max) / 2]
+    guesses.extend(rng.uniform(q_min, q_max) for _ in range(20))
+    for attempt, guess in enumerate(guesses, start=1):
+        q, success = inverse_kinematics(
+            T_target, guess, q_min, q_max,
+            tolerance=POSITION_TOLERANCE,
+            orientation_tolerance=ORIENTATION_TOLERANCE,
+            max_iterations=300, damping=0.01, alpha=0.5,
+        )
         if success:
             break
+    return q, success, attempt
 
-    p_result = forward_kinematics(q_result)[:3, 3]
-    distance = np.linalg.norm(p_target - p_result)
 
-    limits_check = np.all(q_result >= q_min) and np.all(q_result <= q_max)
+def valid_angles(q, q_min, q_max):
+    return (q.shape == (5,) and np.isfinite(q).all()
+            and np.all(q >= q_min) and np.all(q <= q_max))
 
-    finite_check = np.all(np.isfinite(q_result)) and np.isfinite(distance)
 
-    print(f"Test case: {name}")
-    print(f"Target position: {p_target}")
-    print(f"Distance error: {distance}")
-    print(f"Success: {success}, Expected: {expected_success}")
-    print(f"Joint limits check: {limits_check}")
-    print(f"Finite check: {finite_check}")
+def main():
+    parser = argparse.ArgumentParser(description="Test full-pose IK against the PoE model")
+    parser.add_argument("--model", type=Path, default=(
+        Path.home() / "Koulu" / "Lerobot setti" / "model_files" / "so101_new_calib.xml"
+    ), help="Calibrated XML with explicit joint ranges in radians")
+    args = parser.parse_args()
+    q_min, q_max = load_joint_limits(args.model)
+    cases = make_test_cases(q_min, q_max)
+    passed_count = 0
+    for name, target, expected in cases:
+        q, success, attempt = solve_with_restarts(target, q_min, q_max)
+        if not valid_angles(q, q_min, q_max):
+            print(f"{name}: FAIL (invalid joint angles)")
+            continue
+        error = pose_error(target, forward_kinematics(q))
+        position_error = np.linalg.norm(error[:3])
+        angle_error = np.linalg.norm(error[3:])
+        reached = (position_error < POSITION_TOLERANCE
+                   and angle_error < ORIENTATION_TOLERANCE)
+        passed = (np.isfinite(error).all()
+                  and bool(success) == expected and bool(reached) == expected)
+        passed_count += int(passed)
+        print(f"\n{name}: {'PASS' if passed else 'FAIL'}")
+        print(f"Attempts: {attempt}; IK success: {success}; expected: {expected}")
+        print(f"Position error: {position_error * 1000:.6f} mm")
+        print(f"Orientation error: {np.degrees(angle_error):.6f} deg")
+    print(f"\nPassed: {passed_count}/{len(cases)}")
+    if passed_count != len(cases):
+        raise SystemExit(1)
 
-    reached = distance < tolerance
 
-    passed = (finite_check and limits_check and bool(success) == expected_success and bool(reached) == expected_success)
-
-    all_passed = all_passed and passed
-    print(f"Test passed: {passed}\n" if passed else f"Test failed: {passed}\n")
-if not all_passed:
-    raise SystemExit(1)
+if __name__ == "__main__":
+    main()
