@@ -1,0 +1,4 @@
+{
+  "robot_degrees": [0, 0, 0, 0, 0],
+  "note": "EXAMPLE ONLY: assumed robot readings, not a physical capture. With the default identity mapping this shows the model zero pose."
+}

@@ -1,0 +1,26 @@
+{
+  "port": "COM_PORT",
+  "robot_id": "your_robot",
+  "mapping_verified": false,
+  "mapping_notes": "Set signs and offsets for your own calibrated arm and verify before hardware use.",
+  "model_sign": [
+    1,
+    1,
+    1,
+    1,
+    1
+  ],
+  "model_offset_deg": [
+    0,
+    0,
+    0,
+    0,
+    0
+  ],
+  "max_cartesian_step_m": 0.01,
+  "max_joint_move_deg": 5.0,
+  "speed_deg_s": 2.0,
+  "command_lead_deg": 0.5,
+  "tracking_abort_deg": 3.0,
+  "joint_margin_deg": 2.0
+}
